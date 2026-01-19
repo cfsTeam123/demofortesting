@@ -1,0 +1,207 @@
+const express = require("express");
+const router = express.Router();
+const db = require("../db");
+//enrroll user
+router.post("/enroll", (req, res) => {
+  const {
+    name,
+    phone,
+    gender,
+    age,
+    email,
+    joinDate,
+    membership,
+    plan,
+    amount,
+    expiryDate,
+    admissionFee,
+    totalAmount,
+    payAmount,
+    pendingAmount,
+    paymentMode,
+    paymentstatus,
+  } = req.body;
+
+  // Simple validation
+  if (!name || !phone || !membership) {
+    return res.status(400).json({ error: "Missing required fields" });
+  }
+
+  const sql = `
+    INSERT INTO enrollusers
+    (Username, Pno, Gender, age, email, Date, MName, MPlan, MAmount,
+     ExpDate, AdmisFees, TotalAmt, PaidAmt, PendingAmt, PayMode, Status, PaymentStatus)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?)
+  `;
+
+  const values = [
+    name,
+    phone,
+    gender,
+    age,
+    email,
+    joinDate,
+    membership,
+    plan,
+    amount,
+    expiryDate,
+    admissionFee,
+    totalAmount,
+    payAmount,
+    pendingAmount,
+    paymentMode,
+    "Active",
+    paymentstatus,
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error("Database error:", err);
+      return res.status(500).json({ error: "Database error" });
+    }
+    res.json({ message: "User enrolled successfully", userId: result.insertId });
+  });
+});
+
+//get all users
+router.get("/userslist", (req, res) => {
+  db.query(
+    "SELECT * FROM enrollusers WHERE Status = 'Active'",
+    (err, results) => {
+      if (err) return res.status(500).json(err);
+      res.json(results);
+    }
+  );
+});
+router.get("/Pendingpayment", (req, res) => {
+  db.query(
+    "SELECT * FROM enrollusers WHERE Status = 'Active' AND PaymentStatus='Pending'",
+    (err, results) => {
+      if (err) return res.status(500).json(err);
+      res.json(results);
+    }
+  );
+});
+//update payment
+router.post("/updatepayment/:id", (req, res) => {
+  const userId = req.params.id;
+  const { payAmount } = req.body;
+
+  if (!payAmount || payAmount <= 0) {
+    return res.status(400).json({ message: "Invalid pay amount" });
+  }
+
+  // 1️⃣ Fetch existing PaidAmt & PendingAmt
+  const selectSql = "SELECT PaidAmt, PendingAmt FROM enrollusers WHERE id = ?";
+
+  db.query(selectSql, [userId], (err, rows) => {
+    if (err) return res.status(500).json(err);
+
+    if (rows.length === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    const currentPaid = Number(rows[0].PaidAmt);
+    const currentPending = Number(rows[0].PendingAmt);
+    const paying = Number(payAmount);
+
+    // 2️⃣ Validation
+    if (paying > currentPending) {
+      return res
+        .status(400)
+        .json({ message: "Paying amount cannot exceed pending amount" });
+    }
+
+    // 3️⃣ Calculate new values
+    const newPaid = currentPaid + paying;
+    const newPending = currentPending - paying;
+   const paymentStatus = newPending === 0 ? "Completed" : "Pending";
+    // 4️⃣ Update by ID
+    const updateSql =
+      "UPDATE enrollusers SET PaidAmt = ?, PendingAmt = ?, PaymentStatus=? WHERE id = ?";
+
+    db.query(updateSql, [newPaid, newPending, paymentStatus, userId], (err) => {
+      if (err) return res.status(500).json(err);
+
+      res.json({
+        message: "Payment updated successfully",
+        PaidAmt: newPaid,
+        PendingAmt: newPending,
+      });
+    });
+  });
+});
+
+//renewal user
+router.get("/renewal", (req, res) => {
+  db.query(
+    "SELECT * FROM enrollusers WHERE Status = 'Expired'",
+    (err, results) => {
+      if (err) return res.status(500).json(err);
+      res.json(results);
+    }
+  );
+});
+
+
+//update to renew user
+router.put("/renewuser/:id", async (req, res) => {
+  const { id } = req.params;
+
+  const {
+    membership,
+    plan,
+    amount,
+    joinDate,
+    expiryDate,
+    admissionFee,
+    totalAmount,
+    payAmount,
+    pendingAmount,
+    paymentMode,
+    paymentstatus,
+  } = req.body;
+
+  try {
+    const sql = `
+      UPDATE enrollusers
+      SET
+        MName = ?,
+        Mplan = ?,
+        MAmount = ?,
+        Date = ?,
+        ExpDate = ?,
+        AdmisFees = ?,
+        TotalAmt = ?,
+        PaidAmt = ?,
+        PendingAmt = ?,
+        PayMode = ?,
+        Status = ?,
+        PaymentStatus = ?
+      WHERE id = ?
+    `;
+
+    await db.query(sql, [
+      membership,
+      plan,
+      amount,
+      joinDate,
+      expiryDate,
+      admissionFee,
+      totalAmount,
+      payAmount,
+      pendingAmount,
+      paymentMode,
+      "Active",
+      paymentstatus,
+      id,
+    ]);
+
+    res.json({ message: "User renewed successfully" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Update failed" });
+  }
+});
+
+module.exports = router;
